@@ -201,10 +201,10 @@ export default function App() {
       return;
     }
 
-    const apiKeyToUse = userApiKey.trim() || (import.meta.env.VITE_GEMINI_API_KEY as string) || '';
-    if (!apiKeyToUse) {
-      setError('현재 활성화된 API 키가 없습니다. 우측 상단 ⚙️ [개인 API 키 입력] 버튼을 눌러 본인의 Gemini API 키를 입력해 주세요. (무료 발급 가능하며 로컬에만 안전하게 저장됩니다)');
-      setShowApiKeySetting(true);
+    // 개인 키를 넣은 사람은 브라우저에서 바로, 아니면 우리 서버(/api/parse)가 대신 호출한다.
+    const apiKeyToUse = userApiKey.trim();
+    if (!apiKeyToUse && (customFilePayload?.base64.length || 0) > 4_000_000) {
+      setError('파일이 너무 큽니다(약 3MB까지). 파일을 줄이거나 내용을 복사해 붙여넣어 주세요.');
       return;
     }
 
@@ -261,10 +261,26 @@ Format strictly as JSON.`;
     parts.push({ text: textPrompt });
 
     // Client-side models list to attempt fallback when a model is rate-limited or experiencing high demand (503)
-    const modelsToTry = ['gemini-1.5-flash', 'gemini-2.5-flash', 'gemini-1.5-pro'];
+    const modelsToTry = apiKeyToUse ? ['gemini-2.5-flash', 'gemini-flash-latest'] : [];
     let lastError: any = null;
     let success = false;
     let parsedItems: any[] = [];
+
+    if (!apiKeyToUse) {
+      try {
+        const res = await fetch('/api/parse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: textToParse, fileData: customFilePayload })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `서버 오류 (${res.status})`);
+        parsedItems = data.items;
+        success = true;
+      } catch (err) {
+        lastError = err;
+      }
+    }
 
     for (const modelName of modelsToTry) {
       if (success) break;
